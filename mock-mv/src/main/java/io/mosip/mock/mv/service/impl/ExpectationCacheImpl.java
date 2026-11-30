@@ -47,7 +47,7 @@ public class ExpectationCacheImpl implements ExpectationCache {
 	 * @param expectation the {@link Expectation} object to be inserted.
 	 */
 	public void insert(Expectation expectation) {
-		expectationMap.put(expectation.getRId(), expectation);
+		expectationMap.put(expectation.getRid(), expectation);
 	}
 
 	/**

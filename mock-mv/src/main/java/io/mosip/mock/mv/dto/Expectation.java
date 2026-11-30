@@ -14,7 +14,7 @@ public class Expectation {
 	/**
 	 * The request ID (RID) associated with the expectation.
 	 */
-	private String rId;
+	private String rid;
 
 	/**
 	 * The mock MV decision for the expectation.
@@ -36,13 +36,13 @@ public class Expectation {
 	/**
 	 * Constructs an Expectation object with specified attributes.
 	 *
-	 * @param rId            The request ID (RID) associated with the expectation.
+	 * @param rid            The request ID (RID) associated with the expectation.
 	 * @param mockMvDecision The mock MV decision for the expectation.
 	 * @param delayResponse  Optional delay in response, in milliseconds.
 	 */
-	public Expectation(String rId, String mockMvDecision, int delayResponse) {
+	public Expectation(String rid, String mockMvDecision, int delayResponse) {
 		super();
-		this.rId = rId;
+		this.rid = rid;
 		this.mockMvDecision = mockMvDecision;
 		this.delayResponse = delayResponse;
 	}
@@ -63,7 +63,7 @@ public class Expectation {
 	 */
 	@Override
 	public String toString() {
-		return "Expectation{" + "rId='" + rId + '\'' + ", mockMvDecision='" + mockMvDecision + '\'' + ", delayResponse="
+		return "Expectation{" + "rid='" + rid + '\'' + ", mockMvDecision='" + mockMvDecision + '\'' + ", delayResponse="
 				+ delayResponse + '}';
 	}
 }
