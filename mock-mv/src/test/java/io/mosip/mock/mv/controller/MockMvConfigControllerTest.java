@@ -135,7 +135,7 @@ class MockMvConfigControllerTest {
     void setExpectationMethod_SuccessfulExpectationSetting_ReturnsSuccessResponse() {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             Expectation expectation = new Expectation();
-            expectation.setRId("123");
+            expectation.setRid("123");
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenReturn("{\"rId\":\"123\"}");
             doNothing().when(mockMvDecisionService).setExpectation(any(Expectation.class));
@@ -159,7 +159,7 @@ class MockMvConfigControllerTest {
     void setExpectationMethod_JsonConversionThrowsException_ThrowsMVException() {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             Expectation expectation = new Expectation();
-            expectation.setRId("123");
+            expectation.setRid("123");
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenThrow(new RuntimeException("Test Exception"));
 
@@ -179,7 +179,7 @@ class MockMvConfigControllerTest {
     void getExpectationMethod_AllExpectations_ReturnsAllExpectations() {
         Map<String, Expectation> expectations = new HashMap<>();
         Expectation expectation = new Expectation();
-        expectation.setRId("123");
+        expectation.setRid("123");
         expectations.put("123", expectation);
         when(mockMvDecisionService.getExpectations()).thenReturn(expectations);
 
@@ -214,7 +214,7 @@ class MockMvConfigControllerTest {
     @Test
     void getExpectationMethod_ByRid_SuccessfulRetrieval_ReturnsExpectation() {
         Expectation expectation = new Expectation();
-        expectation.setRId("123");
+        expectation.setRid("123");
         when(mockMvDecisionService.getExpectation("123")).thenReturn(expectation);
 
         ResponseEntity<String> response = controller.getExpectation("123");

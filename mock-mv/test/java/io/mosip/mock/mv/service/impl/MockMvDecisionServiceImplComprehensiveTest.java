@@ -161,7 +161,7 @@ class MockMvDecisionServiceImplComprehensiveTest {
         // Test expectation with minimal fields
         reset(expectationCache);
         Expectation minimalExpectation = new Expectation();
-        minimalExpectation.setRId("rid2");
+        minimalExpectation.setRid("rid2");
         service.setExpectation(minimalExpectation);
         verify(expectationCache).insert(minimalExpectation);
 

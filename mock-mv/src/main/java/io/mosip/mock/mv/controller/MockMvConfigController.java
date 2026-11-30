@@ -135,7 +135,7 @@ public class MockMvConfigController {
 			logger.info("Setting expectation {}", request);
 
 			mockMvDecisionService.setExpectation(expectation);
-			return new ResponseEntity<>("Successfully inserted expectation " + expectation.getRId(), HttpStatus.OK);
+			return new ResponseEntity<>("Successfully inserted expectation " + expectation.getRid(), HttpStatus.OK);
 		} catch (Exception exp) {
 			logger.error("Exception while getting expectation:", exp);
 			throw new MVException(MVErrorCode.GET_EXPECTATION_EXCEPTION.getErrorCode(),
@@ -181,7 +181,7 @@ public class MockMvConfigController {
 		logger.info("Getting expectation: {}", rid);
 		try {
 			Expectation expectation = mockMvDecisionService.getExpectation(rid);
-			if (expectation.getRId() != null)
+			if (expectation.getRid() != null)
 				return new ResponseEntity<>(mockMvDecisionService.getExpectation(rid).toString(), HttpStatus.OK);
 			else {
 				return new ResponseEntity<>("No expectation set for given rid:" + rid, HttpStatus.OK);
