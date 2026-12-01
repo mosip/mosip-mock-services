@@ -13,6 +13,7 @@ import io.mosip.proxy.abis.exception.FailureReasonsConstants;
 import io.mosip.proxy.abis.exception.RequestException;
 import io.mosip.proxy.abis.listener.Listener;
 import io.mosip.proxy.abis.service.ProxyAbisInsertService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +29,7 @@ import org.springframework.validation.BindingResult;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
-import java.util.Timer;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -95,6 +96,11 @@ class ProxyAbisControllerTest {
         validIdentityRequest.setRequestId("test-request-id");
         validIdentityRequest.setRequesttime(LocalDateTime.now());
         validIdentityRequest.setReferenceId("test-reference-id");
+    }
+
+    @AfterEach
+    void tearDown() {
+        controller.shutdownAndAwait();
     }
 
     /**
@@ -413,7 +419,7 @@ class ProxyAbisControllerTest {
 
 
     /**
-     * Tests timer cleanup in controller.
+     * Tests scheduler initialization in controller.
      */
     @Test
     void testExecuteAsync_TimerInitializedAndNotNullAfterDelay() throws Exception {
@@ -422,10 +428,11 @@ class ProxyAbisControllerTest {
 
         Thread.sleep(1500);
 
-        Field timerField = ProxyAbisController.class.getDeclaredField("timer");
-        timerField.setAccessible(true);
-        Timer timer = (Timer) timerField.get(controller);
-        assertNotNull(timer);
+        Field schedulerField = ProxyAbisController.class.getDeclaredField("scheduler");
+        schedulerField.setAccessible(true);
+        ScheduledExecutorService scheduler = (ScheduledExecutorService) schedulerField.get(controller);
+        assertNotNull(scheduler);
+        controller.shutdownAndAwait();
     }
 
     /**
