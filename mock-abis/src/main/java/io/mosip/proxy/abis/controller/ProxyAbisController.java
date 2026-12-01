@@ -2,12 +2,18 @@ package io.mosip.proxy.abis.controller;
 
 import java.io.UnsupportedEncodingException;
 import java.util.Objects;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+
+import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +33,7 @@ import io.mosip.proxy.abis.constant.FailureReasonsConstants;
 import io.mosip.proxy.abis.dto.FailureResponse;
 import io.mosip.proxy.abis.dto.IdentifyDelayResponse;
 import io.mosip.proxy.abis.dto.IdentityRequest;
+import io.mosip.proxy.abis.dto.IdentityResponse;
 import io.mosip.proxy.abis.dto.InsertRequestMO;
 import io.mosip.proxy.abis.dto.RequestMO;
 import io.mosip.proxy.abis.dto.ResponseMO;
@@ -57,7 +64,16 @@ public class ProxyAbisController {
 
 	private ProxyAbisInsertService abisInsertService;
 	private Listener listener;
-	private Timer timer = new Timer();
+	private ScheduledExecutorService scheduler;
+
+	@Value("${registration.processor.abis.response.delay:0}")
+	private int delayResponseSeconds;
+
+	@Value("${registration.processor.abis.response.delay.ms:-1}")
+	private long delayResponseMs = -1;
+
+	@Value("${registration.processor.abis.response.scheduler.pool-size:4}")
+	private int schedulerPoolSize = 4;
 
 	/**
 	 * Constructor to initialize ProxyAbisController with ProxyAbisInsertService.
@@ -67,7 +83,31 @@ public class ProxyAbisController {
 	@Autowired
 	public ProxyAbisController(ProxyAbisInsertService abisInsertService) {
 		this.abisInsertService = abisInsertService;
-		this.timer = new Timer();
+	}
+
+	long configuredDelayMs() {
+		if (delayResponseMs >= 0) {
+			return delayResponseMs;
+		}
+		return Math.max(0, delayResponseSeconds) * 1000L;
+	}
+
+	private ScheduledExecutorService scheduler() {
+		if (scheduler == null) {
+			synchronized (this) {
+				if (scheduler == null) {
+					int poolSize = Math.max(1, schedulerPoolSize);
+					AtomicInteger threadIndex = new AtomicInteger(1);
+					ThreadFactory factory = runnable -> {
+						Thread thread = new Thread(runnable, "mock-abis-response-" + threadIndex.getAndIncrement());
+						thread.setDaemon(true);
+						return thread;
+					};
+					scheduler = Executors.newScheduledThreadPool(poolSize, factory);
+				}
+			}
+		}
+		return scheduler;
 	}
 
 	/**
@@ -366,31 +406,85 @@ public class ProxyAbisController {
 	}
 
 	/**
-	 * Executes a task asynchronously with a specified delay.
+	 * Schedules the ABIS response. The wait is configured delay (ms, or seconds × 1000)
+	 * plus the expectation extra delay in seconds. Processing itself is not delayed.
 	 *
 	 * @param finalResponseEntity The final response entity to be sent to the queue
 	 *                            after processing.
-	 * @param delayResponse       The delay in seconds before executing the
-	 *                            asynchronous task.
+	 * @param extraDelaySeconds   Extra delay from an expectation {@code delayInExecution}
+	 *                            (seconds). The configured global delay is added on top.
 	 * @param msgType             The type of message for identifying the task.
 	 */
-	public void executeAsync(ResponseEntity<Object> finalResponseEntity, int delayResponse, int msgType) {
-		TimerTask task = new TimerTask() {
-			public void run() {
-				try {
-					try {
-						listener.sendToQueue(finalResponseEntity, msgType);
-					} catch (UnsupportedEncodingException e) {
-						logger.error("executeAsync::error ", e);
-					}
-					logger.info("Scheduled job completed: MsgType {}", msgType);
-				} catch (JsonProcessingException e) {
-					logger.error("executeAsync::error ", e);
-				}
+	public void executeAsync(ResponseEntity<Object> finalResponseEntity, int extraDelaySeconds, int msgType) {
+		Listener.RequestReceiveContext receiveContext = Listener.currentReceiveContext();
+		String requestId = receiveContext != null ? receiveContext.requestId() : extractRequestId(finalResponseEntity);
+		String requestType = receiveContext != null ? receiveContext.requestType() : extractRequestType(finalResponseEntity);
+		long receivedAtNanos = receiveContext != null ? receiveContext.receivedAtNanos() : System.nanoTime();
+		long extraMs = Math.max(0, extraDelaySeconds) * 1000L;
+		long delayMs = configuredDelayMs() + extraMs;
+		logger.info("Scheduling ABIS response requestId={} requestType={} scheduledDelayMs={}", requestId, requestType,
+				delayMs);
+		scheduler().schedule(() -> {
+			try {
+				listener.sendToQueue(finalResponseEntity, msgType);
+				long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - receivedAtNanos);
+				logger.info(
+						"ABIS response sent requestId={} requestType={} scheduledDelayMs={} elapsedMs={}",
+						requestId, requestType, delayMs, elapsedMs);
+			} catch (UnsupportedEncodingException | JsonProcessingException e) {
+				logger.error("executeAsync::error requestId={} requestType={}", requestId, requestType, e);
+			} catch (RuntimeException e) {
+				logger.error("executeAsync::error requestId={} requestType={}", requestId, requestType, e);
 			}
-		};
-		logger.info("Adding timed task with timer as {} in seconds", delayResponse);
-		timer.schedule(task, (long) delayResponse * 1000);
+		}, delayMs, TimeUnit.MILLISECONDS);
+	}
+
+	@PreDestroy
+	public void shutdownAndAwait() {
+		ScheduledExecutorService current = scheduler;
+		if (current == null || current.isShutdown()) {
+			return;
+		}
+		current.shutdown();
+		long waitMs = configuredDelayMs() + 5000L;
+		try {
+			if (!current.awaitTermination(waitMs, TimeUnit.MILLISECONDS)) {
+				logger.warn("Timed out waiting {} ms for scheduled ABIS responses; remaining tasks will be cancelled",
+						waitMs);
+				current.shutdownNow();
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			current.shutdownNow();
+		}
+	}
+
+	private static String extractRequestId(ResponseEntity<Object> entity) {
+		Object body = entity != null ? entity.getBody() : null;
+		if (body instanceof ResponseMO responseMO) {
+			return responseMO.getRequestId();
+		}
+		if (body instanceof FailureResponse failureResponse) {
+			return failureResponse.getRequestId();
+		}
+		if (body instanceof IdentityResponse identityResponse) {
+			return identityResponse.getRequestId();
+		}
+		return null;
+	}
+
+	private static String extractRequestType(ResponseEntity<Object> entity) {
+		Object body = entity != null ? entity.getBody() : null;
+		if (body instanceof ResponseMO responseMO) {
+			return responseMO.getId();
+		}
+		if (body instanceof FailureResponse failureResponse) {
+			return failureResponse.getId();
+		}
+		if (body instanceof IdentityResponse identityResponse) {
+			return identityResponse.getId();
+		}
+		return null;
 	}
 
 	/**
