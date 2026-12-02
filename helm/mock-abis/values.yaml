@@ -220,9 +220,7 @@ updateStrategy:
 ##   - name: FOO
 ##     value: "bar"
 ##
-extraEnvVars:
-  - name: REGISTRATION_PROCESSOR_ABIS_RESPONSE_DELAY_MS
-    value: "100"
+extraEnvVars: []
 ## ConfigMap with extra environment variables that used
 ##
 extraEnvVarsCM:
