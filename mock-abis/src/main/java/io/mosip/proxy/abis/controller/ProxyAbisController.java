@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -85,11 +86,41 @@ public class ProxyAbisController {
 		this.abisInsertService = abisInsertService;
 	}
 
+	@PostConstruct
+	void logDelayConfig() {
+		logger.info("ABIS response delay configuredDelayMs={}", configuredDelayMs());
+	}
+
+	/**
+	 * Resolves delay in this order so Kubernetes env vars actually apply:
+	 * {@code REGISTRATION_PROCESSOR_ABIS_RESPONSE_DELAY_MS} (raw env, bypasses Spring
+	 * {@code _MS} duration binding), then {@code -Dregistration.processor.abis.response.delay.ms},
+	 * then {@code @Value} {@code delay.ms}, then {@code delay} seconds × 1000.
+	 */
 	long configuredDelayMs() {
+		Long fromEnv = parseDelayMs(System.getenv("REGISTRATION_PROCESSOR_ABIS_RESPONSE_DELAY_MS"));
+		if (fromEnv != null) {
+			return fromEnv;
+		}
+		Long fromSysProp = parseDelayMs(System.getProperty("registration.processor.abis.response.delay.ms"));
+		if (fromSysProp != null) {
+			return fromSysProp;
+		}
 		if (delayResponseMs >= 0) {
 			return delayResponseMs;
 		}
 		return Math.max(0, delayResponseSeconds) * 1000L;
+	}
+
+	private static Long parseDelayMs(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return Long.parseLong(raw.trim());
+		} catch (NumberFormatException e) {
+			return null;
+		}
 	}
 
 	private ScheduledExecutorService scheduler() {

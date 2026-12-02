@@ -283,6 +283,16 @@ class ProxyAbisControllerTest {
      * that the listener's sendToQueue method is invoked with the correct msgType.
      */
     @Test
+    void configuredDelayMs_readsSystemProperty() {
+        System.setProperty("registration.processor.abis.response.delay.ms", "100");
+        try {
+            assertEquals(100L, controller.configuredDelayMs());
+        } finally {
+            System.clearProperty("registration.processor.abis.response.delay.ms");
+        }
+    }
+
+    @Test
     void testExecuteAsync_SendsMessageToQueue_WithCorrectMsgType() throws Exception {
         ResponseEntity<Object> responseEntity = new ResponseEntity<>("test", HttpStatus.OK);
         ArgumentCaptor<Integer> msgTypeCaptor = ArgumentCaptor.forClass(Integer.class);
