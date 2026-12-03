@@ -795,8 +795,8 @@ Homepage: https://opensource.org/licenses/MIT
 
 Package: org.codehaus.woodstox:stax2-api
 Version: 4.2.1
-License: BSD-4-Clause
-Homepage: https://spdx.org/licenses/BSD-4-Clause.html
+License: BSD-2-Clause
+Homepage: https://github.com/FasterXML/stax2-api
 
 Package: org.fusesource.hawtbuf:hawtbuf
 Version: 1.11

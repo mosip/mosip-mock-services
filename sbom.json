@@ -2330,7 +2330,7 @@
         "versionInfo": "4.2.1",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "BSD-4-Clause",
+        "licenseConcluded": "BSD-2-Clause",
         "externalRefs": [
           {
             "referenceCategory": "PACKAGE-MANAGER",
@@ -3905,14 +3905,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Biometric%20Client@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Biometrics",
@@ -3920,14 +3913,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Biometrics@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Cluster",
@@ -3935,14 +3921,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Cluster@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Core",
@@ -3950,14 +3929,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Core@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Devices",
@@ -3965,14 +3937,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Devices@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Licensing",
@@ -3980,14 +3945,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Licensing@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Media",
@@ -3995,14 +3953,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Media@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       },
       {
         "name": "Neurotechnology Media Processing",
@@ -4010,14 +3961,7 @@
         "versionInfo": "11.2.0.0",
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": false,
-        "licenseConcluded": "NOASSERTION",
-        "externalRefs": [
-          {
-            "referenceCategory": "PACKAGE-MANAGER",
-            "referenceType": "purl",
-            "referenceLocator": "pkg:nuget/Neurotechnology%20Media%20Processing@11.2.0.0"
-          }
-        ]
+        "licenseConcluded": "NOASSERTION"
       }
     ],
     "relationships": [
