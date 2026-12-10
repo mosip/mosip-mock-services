@@ -379,20 +379,6 @@ class ProxyAbisInsertServiceImplTest {
         });
     }
 
-    @Test
-    void loadCbeffBody_skipsHttpAfterRemember() {
-        String url = "http://datashare.datashare/v1/datashare/get/cbeff";
-        when(restTemplate.exchange(eq(url), eq(HttpMethod.GET), isNull(), eq(String.class)))
-                .thenReturn(new ResponseEntity<>("<BIR/>", HttpStatus.OK));
-
-        String first = proxyAbisInsertService.loadCbeffBody(url);
-        proxyAbisInsertService.rememberCbeffBody(url, first);
-        String second = proxyAbisInsertService.loadCbeffBody(url);
-
-        assertEquals("<BIR/>", second);
-        verify(restTemplate, times(1)).exchange(eq(url), eq(HttpMethod.GET), isNull(), eq(String.class));
-    }
-
     /**
      * Tests the findDuplication method when duplicate check is disabled.
      * Verifies that no duplicate search is performed and the candidate list count is zero.

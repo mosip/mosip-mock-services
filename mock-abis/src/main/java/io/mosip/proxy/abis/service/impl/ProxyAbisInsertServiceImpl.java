@@ -71,23 +71,13 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 
 	private static final String PROPERTIES_FILE_NAME = "partner.properties";
 
-	private static final int CBEFF_CACHE_MAX = 256;
-
 	private ProxyAbisInsertRepository proxyabis;
 	private ProxyAbisBioDataRepository proxyAbisBioDataRepository;
 	private ProxyAbisConfigService proxyAbisConfigService;
 
 	@Autowired(required = true)
-	@Qualifier("datashareRestTemplate")
+	@Qualifier("selfTokenRestTemplate")
 	private RestTemplate restTemplate;
-
-	private final Map<String, String> cbeffCache = Collections.synchronizedMap(
-			new LinkedHashMap<String, String>(64, 0.75f, true) {
-				@Override
-				protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
-					return size() > CBEFF_CACHE_MAX;
-				}
-			});
 
 	private CryptoCoreUtil cryptoUtil;
 	private Environment env;
@@ -150,7 +140,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 			for (BiometricData bdt : lst) {
 				Expectation exp = expectationCache.get(bdt.getBioData());
 				if (exp.getId() != null && !exp.getId().isEmpty() && exp.getActionToInterfere().equals("Insert")) {
-					logger.debug("Expectation found for {}", exp.getId());
+					logger.info("Expectation found for {}", exp.getId());
 					if (exp.getDelayInExecution() != null && !exp.getDelayInExecution().isEmpty()) {
 						delayResponse = Integer.parseInt(exp.getDelayInExecution());
 					}
@@ -188,9 +178,11 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 	private List<BiometricData> fetchCBEFF(InsertEntity ie) throws Exception {
 		List<BiometricData> lst = new ArrayList();
 		try {
-			logger.debug("Fetching CBEFF for reference URL {}", cbeffURL);
-			String cbeff = loadCbeffBody(cbeffURL);
-			logger.debug("CBEFF Data- {}", cbeff);
+			logger.info("Fetching CBEFF for reference URL-" + cbeffURL);
+			ResponseEntity<String> cbeffResp = restTemplate.exchange(cbeffURL, HttpMethod.GET, null, String.class);
+			logger.debug("CBEFF response-" + cbeffResp);
+			String cbeff = cbeffResp.getBody();
+			logger.debug("CBEFF Data-" + cbeff);
 
 			try {
 				/*
@@ -215,7 +207,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 					JSONObject error = (JSONObject) it.next();
 					String errorCode = ((String) error.get("errorCode")).trim();
 					String message = ((String) error.get("message")).trim();
-					logger.warn("ErrorCode {}, ErrorMessage {}", errorCode, message);
+					logger.info("ErrorCode {}, ErrorMessage {}", errorCode, message);
 					throw new RequestException(errorCode);
 				}
 			} catch (RequestException ex) {
@@ -225,8 +217,6 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 					throw new RequestException(FailureReasonsConstants.UNEXPECTED_ERROR);
 			} catch (Exception ex) {
 			}
-
-			rememberCbeffBody(cbeffURL, cbeff);
 
 			if (encryption) {
 				cbeff = cryptoUtil.decryptCbeff(cbeff);
@@ -248,7 +238,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				throw new RequestException(FailureReasonsConstants.INVALID_CBEFF_FORMAT);
 			}
 
-			logger.debug("Validating CBEFF data");
+			logger.info("Validating CBEFF data");
 			try {
 				if (!CbeffValidator.validateXML(birType)) {
 					logger.error("Error while validating CBEFF");
@@ -262,8 +252,8 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				throw new RequestException(FailureReasonsConstants.CBEFF_HAS_NO_DATA);
 			}
 
-			logger.debug("Valid CBEFF data");
-			logger.debug("Inserting biometric details to concerned table {} ", birType.getBirs().size());
+			logger.info("Valid CBEFF data");
+			logger.info("Inserting biometric details to concerned table {} ", birType.getBirs().size());
 
 			for (BIR bir : birType.getBirs()) {
 				if (bir.getBdb() != null && bir.getBdb().length > 0) {
@@ -301,26 +291,6 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 			throw ex;
 		}
 		return lst;
-	}
-
-	String loadCbeffBody(String url) {
-		if (url == null || url.isBlank()) {
-			return null;
-		}
-		String cached = cbeffCache.get(url);
-		if (cached != null) {
-			logger.debug("CBEFF cache hit for {}", url);
-			return cached;
-		}
-		ResponseEntity<String> cbeffResp = restTemplate.exchange(url, HttpMethod.GET, null, String.class);
-		return cbeffResp.getBody();
-	}
-
-	void rememberCbeffBody(String url, String body) {
-		if (url == null || url.isBlank() || body == null || body.isBlank()) {
-			return;
-		}
-		cbeffCache.put(url, body);
 	}
 
 	/**
@@ -442,7 +412,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				JSONObject error = (JSONObject) it.next();
 				String errorCode = ((String) error.get("errorCode")).trim();
 				String message = ((String) error.get("message")).trim();
-				logger.warn("ErrorCode {}, ErrorMessage {}", errorCode, message);
+				logger.info("ErrorCode {}, ErrorMessage {}", errorCode, message);
 				throw new RequestException(errorCode);
 			}
 		} catch (RequestException e) {
@@ -470,7 +440,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 	 */
 	@Override
 	public void deleteData(String referenceId) {
-		logger.debug("Deleting reference Id {}", referenceId);
+		logger.info("Deleting reference Id {}", referenceId);
 		try {
 			proxyabis.deleteById(referenceId);
 		} catch (Exception e) {
@@ -494,7 +464,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 	 */
 	@SuppressWarnings("unused")
 	private String getSHA(String data) throws NoSuchAlgorithmException {
-		logger.debug("Getting hash of string");
+		logger.info("Getting hash of string");
 		MessageDigest md = MessageDigest.getInstance("SHA-256");
 		return bytesToHex(md.digest(data.getBytes(StandardCharsets.UTF_8)));
 
@@ -512,7 +482,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 	 *                                  the system.
 	 */
 	private String getSHAFromBytes(byte[] data) throws NoSuchAlgorithmException {
-		logger.debug("Getting hash of string");
+		logger.info("Getting hash of string");
 		MessageDigest md = MessageDigest.getInstance("SHA-256");
 		return bytesToHex(md.digest(data));
 	}
@@ -562,21 +532,21 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 		int delayResponse = 0;
 		try {
 			String refId = ir.getReferenceId();
-			logger.debug("Checking for duplication of reference ID");
+			logger.info("Checking for duplication of reference ID");
 			List<BiometricData> lst = null;
-			logger.debug("find duplicate property set to {}", proxyAbisConfigService.getDuplicate());
-			logger.debug("force duplicate property set to {}", proxyAbisConfigService.isForceDuplicate());
+			logger.info("find duplicate property set to {}", proxyAbisConfigService.getDuplicate());
+			logger.info("force duplicate property set to {}", proxyAbisConfigService.isForceDuplicate());
 			if (ir.getGallery() != null && !ir.getGallery().getReferenceIds().isEmpty()
 					&& ir.getGallery().getReferenceIds().get(0).getReferenceId() != null
 					&& !ir.getGallery().getReferenceIds().get(0).getReferenceId().isEmpty()) {
 				List<String> referenceIds = new ArrayList<>();
 				ir.getGallery().getReferenceIds().stream().forEach(ref -> referenceIds.add(ref.getReferenceId()));
 
-				logger.debug("checking for duplication of reference Id against {}", referenceIds);
+				logger.info("checking for duplication of reference Id against {}", referenceIds);
 
 				int galleryRefIdCountInDB = proxyabis.fetchCountForReferenceIdPresentInGallery(referenceIds);
 				if (galleryRefIdCountInDB != referenceIds.size()) {
-					logger.debug("checking for reference Id Present in DB {}, Gallery reference Id list size {} ",
+					logger.info("checking for reference Id Present in DB {}, Gallery reference Id list size {} ",
 							galleryRefIdCountInDB, referenceIds.size());
 					throw new RequestException(FailureReasonsConstants.REFERENCEID_NOT_FOUND);
 				}
@@ -586,7 +556,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 						Expectation exp = expectationCache.get(bioValue);
 						if (exp.getId() != null && !exp.getId().isEmpty()
 								&& exp.getActionToInterfere().equals("Identify")) {
-							logger.debug("Expectation found for {}", exp.getId());
+							logger.info("Expectation found for {}", exp.getId());
 							if (exp.getDelayInExecution() != null && !exp.getDelayInExecution().isEmpty()) {
 								delayResponse = Integer.parseInt(exp.getDelayInExecution());
 							}
@@ -603,14 +573,14 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 							referenceIds);
 				}
 			} else {
-				logger.debug("checking for duplication in entire DB");
+				logger.info("checking for duplication in entire DB");
 				List<String> bioValues = proxyAbisBioDataRepository.fetchBioDataByRefId(refId);
 				if (!bioValues.isEmpty()) {
 					for (String bioValue : bioValues) {
 						Expectation exp = expectationCache.get(bioValue);
 						if (exp.getId() != null && !exp.getId().isEmpty()
 								&& exp.getActionToInterfere().equals("Identify")) {
-							logger.debug("Expectation found for {}", exp.getId());
+							logger.info("Expectation found for {}", exp.getId());
 							if (exp.getDelayInExecution() != null && !exp.getDelayInExecution().isEmpty()) {
 								delayResponse = Integer.parseInt(exp.getDelayInExecution());
 							}
@@ -626,7 +596,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				}
 			}
 			if (lst != null)
-				logger.debug("Number of duplicate candidates are {}", lst.size());
+				logger.info("Number of duplicate candidates are {}", lst.size());
 			return new IdentifyDelayResponse(constructIdentityResponse(ir, lst), delayResponse);
 		} catch (AbisException ex) {
 			logger.error("Error while findDuplication", ex);
@@ -665,13 +635,13 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 	@SuppressWarnings({ "java:S3776" })
 	private IdentityResponse processExpectation(IdentityRequest ir, Expectation expectation,
 			List<String> galleryReferenceIds) {
-		logger.debug("processExpectation {}", ir.getReferenceId());
+		logger.info("processExpectation {}", ir.getReferenceId());
 		IdentityResponse response = new IdentityResponse();
 		response.setId(ir.getId());
 		response.setRequestId(ir.getRequestId());
 		response.setResponsetime(ir.getRequesttime());
-		logger.debug("expectation.getForcedResponse {}", expectation.getForcedResponse());
-		logger.debug("expectation {}", expectation);
+		logger.info("expectation.getForcedResponse {}", expectation.getForcedResponse());
+		logger.info("expectation {}", expectation);
 		if (expectation.getForcedResponse().equals("Error")) {
 			throw new RequestException(expectation.getErrorCode());
 		} else if (expectation.getForcedResponse().equals("Duplicate")) {
@@ -682,10 +652,10 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 			modalitiesList.add(new Modalities("FACE", getAnalytics()));
 			modalitiesList.add(new Modalities("FINGER", getAnalytics()));
 			modalitiesList.add(new Modalities("IRIS", getAnalytics()));
-			logger.debug("expectation.getGallery {}", expectation.getGallery());
+			logger.info("expectation.getGallery {}", expectation.getGallery());
 			if (expectation.getGallery() != null && !expectation.getGallery().getReferenceIds().isEmpty()) {
 				for (Expectation.ReferenceIds rd : expectation.getGallery().getReferenceIds()) {
-					logger.debug("rd.getReferenceId {}", rd.getReferenceId());
+					logger.info("rd.getReferenceId {}", rd.getReferenceId());
 					List<String> refIds;
 					if (galleryReferenceIds != null) {
 						refIds = proxyAbisBioDataRepository.fetchByReferenceId(rd.getReferenceId(),
@@ -693,7 +663,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 					} else {
 						refIds = proxyAbisBioDataRepository.fetchReferenceId(rd.getReferenceId());
 					}
-					logger.debug("expectation.refIds {}", refIds);
+					logger.info("expectation.refIds {}", refIds);
 					if (!refIds.isEmpty()) {
 						for (String refId : refIds) {
 							cdl.getCandidates()
@@ -703,7 +673,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				}
 				cdl.setCount(cdl.getCandidates().size() + "");
 				response.setCandidateList(cdl);
-				logger.debug("response {}", response);
+				logger.info("response {}", response);
 				return response;
 			}
 		}
@@ -735,12 +705,12 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 		response.setResponsetime(ir.getRequesttime());
 		IdentityResponse.CandidateList cl = new IdentityResponse.CandidateList();
 		if (null == lst || lst.isEmpty()) {
-			logger.debug("No duplicates found for referenceID ");
+			logger.info("No duplicates found for referenceID ");
 			cl.setCount(0 + "");
 			response.setCandidateList(cl);
 			return response;
 		}
-		logger.debug("Duplicates found for referenceID");
+		logger.info("Duplicates found for referenceID");
 		try {
 			Map<String, IdentityResponse.Candidates> mp = new HashMap<>();
 			lst.stream().forEach(bio -> {
@@ -765,7 +735,7 @@ public class ProxyAbisInsertServiceImpl implements ProxyAbisInsertService {
 				mp.put(bio.getInsertEntity().getReferenceId(), candi);
 
 			});
-			logger.debug("Number of duplicates are {}", mp.size());
+			logger.info("Number of duplicates are {}", mp.size());
 			cl.setCount(mp.size() + "");
 			List<IdentityResponse.Candidates> clst = new ArrayList<>();
 			mp.entrySet().stream().forEach(e -> clst.add(e.getValue()));
