@@ -52,7 +52,7 @@ class ExpectationCacheImplComprehensiveTest {
         assertTrue(allExpectations.containsKey("test-rid"));
         assertEquals(expectation, allExpectations.get("test-rid"));
         assertEquals(expectation, retrievedExpectation);
-        assertEquals("test-rid", retrievedExpectation.getRId());
+        assertEquals("test-rid", retrievedExpectation.getRid());
         assertEquals("APPROVED", retrievedExpectation.getMockMvDecision());
         assertEquals(30, retrievedExpectation.getDelayResponse());
     }
@@ -122,7 +122,7 @@ class ExpectationCacheImplComprehensiveTest {
 
         // Assert
         assertNotNull(nonExistentExpectation);
-        assertNull(nonExistentExpectation.getRId());
+        assertNull(nonExistentExpectation.getRid());
         assertNull(nonExistentExpectation.getMockMvDecision());
         assertEquals(0, nonExistentExpectation.getDelayResponse());
     }

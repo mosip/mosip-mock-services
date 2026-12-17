@@ -2,12 +2,19 @@ package io.mosip.proxy.abis.controller;
 
 import java.io.UnsupportedEncodingException;
 import java.util.Objects;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +34,7 @@ import io.mosip.proxy.abis.constant.FailureReasonsConstants;
 import io.mosip.proxy.abis.dto.FailureResponse;
 import io.mosip.proxy.abis.dto.IdentifyDelayResponse;
 import io.mosip.proxy.abis.dto.IdentityRequest;
+import io.mosip.proxy.abis.dto.IdentityResponse;
 import io.mosip.proxy.abis.dto.InsertRequestMO;
 import io.mosip.proxy.abis.dto.RequestMO;
 import io.mosip.proxy.abis.dto.ResponseMO;
@@ -57,7 +65,16 @@ public class ProxyAbisController {
 
 	private ProxyAbisInsertService abisInsertService;
 	private Listener listener;
-	private Timer timer = new Timer();
+	private ScheduledExecutorService scheduler;
+
+	@Value("${registration.processor.abis.response.delay:0}")
+	private int delayResponseSeconds;
+
+	@Value("${registration.processor.abis.response.delay.ms:-1}")
+	private long delayResponseMs = -1;
+
+	@Value("${registration.processor.abis.response.scheduler.pool-size:4}")
+	private int schedulerPoolSize = 4;
 
 	/**
 	 * Constructor to initialize ProxyAbisController with ProxyAbisInsertService.
@@ -67,7 +84,61 @@ public class ProxyAbisController {
 	@Autowired
 	public ProxyAbisController(ProxyAbisInsertService abisInsertService) {
 		this.abisInsertService = abisInsertService;
-		this.timer = new Timer();
+	}
+
+	@PostConstruct
+	void logDelayConfig() {
+		logger.info("ABIS response delay configuredDelayMs={}", configuredDelayMs());
+	}
+
+	/**
+	 * Resolves delay in this order so Kubernetes env vars actually apply:
+	 * {@code REGISTRATION_PROCESSOR_ABIS_RESPONSE_DELAY_MS} (raw env, bypasses Spring
+	 * {@code _MS} duration binding), then {@code -Dregistration.processor.abis.response.delay.ms},
+	 * then {@code @Value} {@code delay.ms}, then {@code delay} seconds × 1000.
+	 */
+	long configuredDelayMs() {
+		Long fromEnv = parseDelayMs(System.getenv("REGISTRATION_PROCESSOR_ABIS_RESPONSE_DELAY_MS"));
+		if (fromEnv != null) {
+			return fromEnv;
+		}
+		Long fromSysProp = parseDelayMs(System.getProperty("registration.processor.abis.response.delay.ms"));
+		if (fromSysProp != null) {
+			return fromSysProp;
+		}
+		if (delayResponseMs >= 0) {
+			return delayResponseMs;
+		}
+		return Math.max(0, delayResponseSeconds) * 1000L;
+	}
+
+	private static Long parseDelayMs(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return Long.parseLong(raw.trim());
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	private ScheduledExecutorService scheduler() {
+		if (scheduler == null) {
+			synchronized (this) {
+				if (scheduler == null) {
+					int poolSize = Math.max(1, schedulerPoolSize);
+					AtomicInteger threadIndex = new AtomicInteger(1);
+					ThreadFactory factory = runnable -> {
+						Thread thread = new Thread(runnable, "mock-abis-response-" + threadIndex.getAndIncrement());
+						thread.setDaemon(true);
+						return thread;
+					};
+					scheduler = Executors.newScheduledThreadPool(poolSize, factory);
+				}
+			}
+		}
+		return scheduler;
 	}
 
 	/**
@@ -88,9 +159,9 @@ public class ProxyAbisController {
 	@SuppressWarnings({ "java:S112" })
 	public ResponseEntity<Object> saveInsertRequest(@Valid @RequestBody InsertRequestMO ie, BindingResult bd)
 			throws Exception {
-		logger.info("Saving Insert Request");
+		logger.debug("Saving Insert Request");
 		if (bd.hasErrors()) {
-			logger.info("Some fields are missing in the insert request");
+			logger.debug("Some fields are missing in the insert request");
 			RequestMO re = new RequestMO(ie.getId(), ie.getVersion(), ie.getRequestId(), ie.getRequesttime(),
 					ie.getReferenceId());
 			throw new BindingException(re, bd);
@@ -189,7 +260,7 @@ public class ProxyAbisController {
 		try {
 			return processIdentityRequest(ir, 1);
 		} catch (RequestException exp) {
-			logger.info("Error while finding duplicates for id");
+			logger.debug("Error while finding duplicates for id");
 			logger.error("Error while finding duplicates", exp);
 			RequestMO re = new RequestMO(ir.getId(), ir.getVersion(), ir.getRequestId(), ir.getRequesttime(),
 					ir.getReferenceId());
@@ -203,21 +274,25 @@ public class ProxyAbisController {
 	}
 
 	/**
-	 * Handles asynchronous deletion request via listener.
+	 * Queues a deletion from the JMS listener. Returns immediately so the JMS
+	 * session thread is not blocked on H2 or the outbound send.
 	 *
 	 * @param ie      The deletion request details.
 	 * @param msgType The message type for asynchronous processing.
-	 * @return ResponseEntity containing either a success response or a
-	 *         FailureResponse with error details.
+	 * @return {@code 202 Accepted}; the ABIS reply is sent from the worker pool.
 	 */
 	public ResponseEntity<Object> deleteRequestThroughListner(RequestMO ie, int msgType) {
-		try {
-			return processDeleteRequest(ie, msgType);
-		} catch (Exception ex) {
-			FailureResponse fr = new FailureResponse(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "2",
-					FailureReasonsConstants.INTERNAL_ERROR_UNKNOWN);
-			return new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE);
-		}
+		enqueueListenerWork(() -> {
+			try {
+				processDeleteRequest(ie, msgType);
+			} catch (Exception ex) {
+				logger.error("Exception while deleting reference id", ex);
+				FailureResponse fr = new FailureResponse(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "2",
+						FailureReasonsConstants.INTERNAL_ERROR_UNKNOWN);
+				executeAsync(new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE), 0, msgType);
+			}
+		});
+		return ResponseEntity.accepted().build();
 	}
 
 	/**
@@ -229,31 +304,35 @@ public class ProxyAbisController {
 	 *         FailureResponse with error details.
 	 */
 	private ResponseEntity<Object> processDeleteRequest(RequestMO ie, int msgType) {
-		logger.info("Deleting request with reference id {}", ie.getReferenceId());
+		logger.debug("Deleting request with reference id {}", ie.getReferenceId());
 		abisInsertService.deleteData(ie.getReferenceId());
 		ResponseMO response = new ResponseMO(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "1");
-		logger.info("Successfully deleted reference id {}", ie.getReferenceId());
+		logger.debug("Successfully deleted reference id {}", ie.getReferenceId());
 		ResponseEntity<Object> responseEntity = new ResponseEntity<>(response, HttpStatus.OK);
 		executeAsync(responseEntity, 0, msgType);
 		return responseEntity;
 	}
 
 	/**
-	 * Handles asynchronous identity request via listener.
+	 * Queues an identify from the JMS listener. Returns immediately so the JMS
+	 * session thread is not blocked on gallery lookup or the outbound send.
 	 *
 	 * @param ir      The identity request details.
 	 * @param msgType The message type for asynchronous processing.
-	 * @return ResponseEntity containing either the identity response or a
-	 *         FailureResponse with error details.
+	 * @return {@code 202 Accepted}; the ABIS reply is sent from the worker pool.
 	 */
 	public ResponseEntity<Object> identityRequestThroughListner(IdentityRequest ir, int msgType) {
-		try {
-			return processIdentityRequest(ir, msgType);
-		} catch (Exception ex) {
-			FailureResponse fr = new FailureResponse(ir.getId(), ir.getRequestId(), ir.getRequesttime(), "2",
-					FailureReasonsConstants.UNABLE_TO_FETCH_BIOMETRIC_DETAILS);
-			return new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE);
-		}
+		enqueueListenerWork(() -> {
+			try {
+				processIdentityRequest(ir, msgType);
+			} catch (Exception ex) {
+				logger.error("Error while finding duplicates", ex);
+				FailureResponse fr = new FailureResponse(ir.getId(), ir.getRequestId(), ir.getRequesttime(), "2",
+						FailureReasonsConstants.UNABLE_TO_FETCH_BIOMETRIC_DETAILS);
+				executeAsync(new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE), 0, msgType);
+			}
+		});
+		return ResponseEntity.accepted().build();
 	}
 
 	/**
@@ -265,7 +344,7 @@ public class ProxyAbisController {
 	 *         FailureResponse with error details.
 	 */
 	private ResponseEntity<Object> processIdentityRequest(IdentityRequest ir, int msgType) {
-		logger.info("Finding duplication for reference ID ");
+		logger.debug("Finding duplication for reference ID ");
 
 		int delayResponse = 0;
 		ResponseEntity<Object> responseEntity;
@@ -285,28 +364,27 @@ public class ProxyAbisController {
 	}
 
 	/**
-	 * Handles asynchronous insertion request via listener.
+	 * Queues an insert from the JMS listener. Returns immediately so the JMS
+	 * session thread is not blocked on datashare CBEFF fetch, H2, or the outbound
+	 * send.
 	 *
 	 * @param ie      The insertion request details.
 	 * @param msgType The message type for asynchronous processing.
-	 * @return ResponseEntity containing either a success response (ResponseMO) or a
-	 *         FailureResponse with error details.
+	 * @return {@code 202 Accepted}; the ABIS reply is sent from the worker pool.
 	 */
 	public ResponseEntity<Object> saveInsertRequestThroughListner(InsertRequestMO ie, int msgType) {
-		logger.info("Saving Insert Request");
-		String validate = validateRequest(ie);
-		if (null != validate) {
-			FailureResponse fr = new FailureResponse(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "2", validate);
-			return new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE);
-		}
-		try {
-			return processInsertRequest(ie, msgType);
-		} catch (RequestException exp) {
-			FailureResponse fr = new FailureResponse(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "2",
-					null == exp.getReasonConstant() ? FailureReasonsConstants.INTERNAL_ERROR_UNKNOWN
-							: exp.getReasonConstant());
-			return new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE);
-		}
+		enqueueListenerWork(() -> {
+			try {
+				logger.debug("Saving Insert Request");
+				processInsertRequest(ie, msgType);
+			} catch (RuntimeException exp) {
+				logger.error("Exception while saving insert request", exp);
+				FailureResponse fr = new FailureResponse(ie.getId(), ie.getRequestId(), ie.getRequesttime(), "2",
+						FailureReasonsConstants.INTERNAL_ERROR_UNKNOWN);
+				executeAsync(new ResponseEntity<>(fr, HttpStatus.NOT_ACCEPTABLE), 0, msgType);
+			}
+		});
+		return ResponseEntity.accepted().build();
 	}
 
 	/**
@@ -366,31 +444,100 @@ public class ProxyAbisController {
 	}
 
 	/**
-	 * Executes a task asynchronously with a specified delay.
+	 * Hands CBEFF fetch, H2, and identify off the JMS session thread. The receive
+	 * context is copied so elapsedMs still starts at JMS delivery.
+	 */
+	void enqueueListenerWork(Runnable work) {
+		Listener.RequestReceiveContext context = Listener.currentReceiveContext();
+		scheduler().schedule(() -> Listener.runWithReceiveContext(context, () -> {
+			try {
+				work.run();
+			} catch (RuntimeException e) {
+				logger.error("Queued ABIS listener work failed", e);
+			}
+		}), 0, TimeUnit.MILLISECONDS);
+	}
+
+	/**
+	 * Schedules the ABIS response. The wait is configured delay (ms, or seconds × 1000)
+	 * plus the expectation extra delay in seconds. Processing itself is not delayed.
 	 *
 	 * @param finalResponseEntity The final response entity to be sent to the queue
 	 *                            after processing.
-	 * @param delayResponse       The delay in seconds before executing the
-	 *                            asynchronous task.
+	 * @param extraDelaySeconds   Extra delay from an expectation {@code delayInExecution}
+	 *                            (seconds). The configured global delay is added on top.
 	 * @param msgType             The type of message for identifying the task.
 	 */
-	public void executeAsync(ResponseEntity<Object> finalResponseEntity, int delayResponse, int msgType) {
-		TimerTask task = new TimerTask() {
-			public void run() {
-				try {
-					try {
-						listener.sendToQueue(finalResponseEntity, msgType);
-					} catch (UnsupportedEncodingException e) {
-						logger.error("executeAsync::error ", e);
-					}
-					logger.info("Scheduled job completed: MsgType {}", msgType);
-				} catch (JsonProcessingException e) {
-					logger.error("executeAsync::error ", e);
-				}
+	public void executeAsync(ResponseEntity<Object> finalResponseEntity, int extraDelaySeconds, int msgType) {
+		Listener.RequestReceiveContext receiveContext = Listener.currentReceiveContext();
+		String requestId = receiveContext != null ? receiveContext.requestId() : extractRequestId(finalResponseEntity);
+		String requestType = receiveContext != null ? receiveContext.requestType() : extractRequestType(finalResponseEntity);
+		long receivedAtNanos = receiveContext != null ? receiveContext.receivedAtNanos() : System.nanoTime();
+		long extraMs = Math.max(0, extraDelaySeconds) * 1000L;
+		long delayMs = configuredDelayMs() + extraMs;
+		logger.debug("Scheduling ABIS response requestId={} requestType={} scheduledDelayMs={}", requestId, requestType,
+				delayMs);
+		scheduler().schedule(() -> {
+			try {
+				listener.sendToQueue(finalResponseEntity, msgType);
+				long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - receivedAtNanos);
+				logger.info(
+						"ABIS response sent requestId={} requestType={} scheduledDelayMs={} elapsedMs={}",
+						requestId, requestType, delayMs, elapsedMs);
+			} catch (UnsupportedEncodingException | JsonProcessingException e) {
+				logger.error("executeAsync::error requestId={} requestType={}", requestId, requestType, e);
+			} catch (RuntimeException e) {
+				logger.error("executeAsync::error requestId={} requestType={}", requestId, requestType, e);
 			}
-		};
-		logger.info("Adding timed task with timer as {} in seconds", delayResponse);
-		timer.schedule(task, (long) delayResponse * 1000);
+		}, delayMs, TimeUnit.MILLISECONDS);
+	}
+
+	@PreDestroy
+	public void shutdownAndAwait() {
+		ScheduledExecutorService current = scheduler;
+		if (current == null || current.isShutdown()) {
+			return;
+		}
+		current.shutdown();
+		long waitMs = configuredDelayMs() + 5000L;
+		try {
+			if (!current.awaitTermination(waitMs, TimeUnit.MILLISECONDS)) {
+				logger.warn("Timed out waiting {} ms for scheduled ABIS responses; remaining tasks will be cancelled",
+						waitMs);
+				current.shutdownNow();
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			current.shutdownNow();
+		}
+	}
+
+	private static String extractRequestId(ResponseEntity<Object> entity) {
+		Object body = entity != null ? entity.getBody() : null;
+		if (body instanceof ResponseMO responseMO) {
+			return responseMO.getRequestId();
+		}
+		if (body instanceof FailureResponse failureResponse) {
+			return failureResponse.getRequestId();
+		}
+		if (body instanceof IdentityResponse identityResponse) {
+			return identityResponse.getRequestId();
+		}
+		return null;
+	}
+
+	private static String extractRequestType(ResponseEntity<Object> entity) {
+		Object body = entity != null ? entity.getBody() : null;
+		if (body instanceof ResponseMO responseMO) {
+			return responseMO.getId();
+		}
+		if (body instanceof FailureResponse failureResponse) {
+			return failureResponse.getId();
+		}
+		if (body instanceof IdentityResponse identityResponse) {
+			return identityResponse.getId();
+		}
+		return null;
 	}
 
 	/**

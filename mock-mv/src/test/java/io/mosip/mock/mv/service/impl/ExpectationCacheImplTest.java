@@ -37,7 +37,7 @@ class ExpectationCacheImplTest {
     @Test
     void insertAndGetAll_ValidInsertion_ReturnsExpectationMap() {
         Expectation expectation = new Expectation();
-        expectation.setRId("test1");
+        expectation.setRid("test1");
         cache.insert(expectation);
 
         Map<String, Expectation> allExpectations = cache.get();
@@ -53,7 +53,7 @@ class ExpectationCacheImplTest {
     @Test
     void getById_ExistingId_ReturnsExpectation() {
         Expectation expectation = new Expectation();
-        expectation.setRId("test2");
+        expectation.setRid("test2");
         cache.insert(expectation);
 
         Expectation retrieved = cache.get("test2");
@@ -77,7 +77,7 @@ class ExpectationCacheImplTest {
     @Test
     void delete_ExistingId_RemovesExpectation() {
         Expectation expectation = new Expectation();
-        expectation.setRId("test3");
+        expectation.setRid("test3");
         cache.insert(expectation);
         cache.delete("test3");
 
@@ -93,8 +93,8 @@ class ExpectationCacheImplTest {
     void deleteAll_MultipleExpectations_ClearsAllExpectations() {
         Expectation e1 = new Expectation();
         Expectation e2 = new Expectation();
-        e1.setRId("id1");
-        e2.setRId("id2");
+        e1.setRid("id1");
+        e2.setRid("id2");
         cache.insert(e1);
         cache.insert(e2);
 
