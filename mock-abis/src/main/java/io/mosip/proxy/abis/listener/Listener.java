@@ -11,12 +11,13 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.activemq.ActiveMQConnection;
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -59,6 +60,7 @@ import jakarta.jms.MessageListener;
 import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
+import jakarta.annotation.PreDestroy;
 
 @Component
 public class Listener {
@@ -70,8 +72,7 @@ public class Listener {
 	@Value("${registration.processor.abis.json}")
 	private String registrationProcessorAbisJson;
 
-	@Value("${registration.processor.abis.response.delay:0}")
-	private int delayResponse;
+	private static final ThreadLocal<RequestReceiveContext> RECEIVE_CONTEXT = new ThreadLocal<>();
 
 	/**
 	 * Default UTC pattern.
@@ -128,7 +129,14 @@ public class Listener {
 	
 	private Connection connection;
 	private Session session;
+	private Session producerSession;
 	private Destination destination;
+	private final ThreadLocal<Session> threadSendSessions = new ThreadLocal<>();
+	private final ThreadLocal<Map<String, MessageProducer>> threadProducers = ThreadLocal.withInitial(HashMap::new);
+	private final List<Session> ownedSendSessions = new CopyOnWriteArrayList<>();
+	private final List<MessageProducer> ownedProducers = new CopyOnWriteArrayList<>();
+	private final List<MessageConsumer> consumers = new CopyOnWriteArrayList<>();
+	private volatile boolean running = true;
 
 	/**
 	 * This flag is added for development & debugging locally
@@ -151,6 +159,28 @@ public class Listener {
 	public Listener(ProxyAbisController proxycontroller) {
 		this.proxycontroller = proxycontroller;
 	}
+
+	public record RequestReceiveContext(String requestId, String requestType, long receivedAtNanos) {
+	}
+
+	public static RequestReceiveContext currentReceiveContext() {
+		return RECEIVE_CONTEXT.get();
+	}
+
+	/**
+	 * Runs {@code work} with {@code context} bound so async workers keep the
+	 * original JMS receive timestamp and ids. Always clears the ThreadLocal after.
+	 */
+	public static void runWithReceiveContext(RequestReceiveContext context, Runnable work) {
+		if (context != null) {
+			RECEIVE_CONTEXT.set(context);
+		}
+		try {
+			work.run();
+		} finally {
+			RECEIVE_CONTEXT.remove();
+		}
+	}
 	
 	/**
 	 * Consumes and processes the received JMS message.
@@ -158,14 +188,16 @@ public class Listener {
 	 * @param message               The received JMS message.
 	 * @param abismiddlewareaddress The address of the ABIS middleware.
 	 * @throws JMSException         If there is an issue with JMS operations.
-	 * @throws InterruptedException If the thread is interrupted.
 	 */
-	public void consumeLogic(jakarta.jms.Message message, String abismiddlewareaddress) throws JMSException, InterruptedException {
+	public void consumeLogic(jakarta.jms.Message message, String abismiddlewareaddress)
+			throws JMSException, InterruptedException {
+		if (!running) {
+			return;
+		}
 		ResponseEntity<Object> obj = null;
 		Map map = null;
 		Integer textType = 0;
 		String messageData = null;
-		logger.info("Received message {}", message);
 		try {
 			if (message instanceof TextMessage || message instanceof ActiveMQTextMessage) {
 				textType = 1;
@@ -178,16 +210,15 @@ public class Listener {
 				logger.error("Received message is neither text nor byte");
 				return;
 			}
-			logger.info("Message Data {} ", messageData);
 			map = new Gson().fromJson(messageData, Map.class);
 			final ObjectMapper mapper = new ObjectMapper();
 			mapper.findAndRegisterModules();
 			mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
-			
-			logger.info("go on sleep {} ", delayResponse);
-			TimeUnit.SECONDS.sleep(delayResponse);
 
-			logger.info("Request type is {} ", map.get("id"));
+			String requestType = map.get(ID) != null ? map.get(ID).toString() : null;
+			String requestId = map.get(TAG_REQUEST_ID) != null ? map.get(TAG_REQUEST_ID).toString() : null;
+			RECEIVE_CONTEXT.set(new RequestReceiveContext(requestId, requestType, System.nanoTime()));
+			logger.debug("Received ABIS request requestId={} requestType={}", requestId, requestType);
 
 			switch (map.get(ID).toString()) {
 			case ABIS_INSERT:
@@ -210,10 +241,12 @@ public class Listener {
 			logger.error("Issue while hitting mock abis API", e);
 			obj = errorRequestThroughListner(e, map, textType);
 			try {
-				proxycontroller.executeAsync(obj, delayResponse, textType);
+				proxycontroller.executeAsync(obj, 0, textType);
 			} catch (Exception e1) {
 				logger.error("Issue while hitting mock abis API1", e1);
 			}
+		} finally {
+			RECEIVE_CONTEXT.remove();
 		}
 	}
 
@@ -227,7 +260,7 @@ public class Listener {
 	 */
 	@SuppressWarnings({ "unused" })
 	public ResponseEntity<Object> errorRequestThroughListner(Exception ex, Map<String, String> map, int msgType) {
-		logger.info("Error Request");
+		logger.debug("Error Request");
 		String failureReason = "3";
 		String id = "id";
 		String requestId = TAG_REQUEST_ID;
@@ -238,7 +271,7 @@ public class Listener {
 			} else {
 				failureReason = getFailureReason(map);
 			}
-			logger.info("failureReason {} ", failureReason);
+			logger.debug("failureReason {} ", failureReason);
 			id = map.get("id");
 			requestId = map.get(TAG_REQUEST_ID);
 
@@ -270,13 +303,13 @@ public class Listener {
 		referenceURL = map.get(TAG_REFERENCE_URL);
 		gallery = map.get("gallery");
 
-		logger.info("id >>{}", id);
-		logger.info("version >>{}", versionInfo);
-		logger.info("requestId >>{}", requestId);
-		logger.info("requestTime >>{}", requestTime);
-		logger.info("referenceId >>{}", referenceId);
-		logger.info("referenceURL >>{}", referenceURL);
-		logger.info("gallery >>{}", gallery);
+		logger.debug("id >>{}", id);
+		logger.debug("version >>{}", versionInfo);
+		logger.debug("requestId >>{}", requestId);
+		logger.debug("requestTime >>{}", requestTime);
+		logger.debug("referenceId >>{}", referenceId);
+		logger.debug("referenceURL >>{}", referenceURL);
+		logger.debug("gallery >>{}", gallery);
 
 		if (Objects.isNull(id) || id.isBlank() || id.isEmpty() || !(id.equalsIgnoreCase(ABIS_INSERT)
 				|| id.equalsIgnoreCase(ABIS_IDENTIFY) || id.equalsIgnoreCase(ABIS_DELETE))) {
@@ -471,7 +504,6 @@ public class Listener {
 		final ObjectMapper mapper = new ObjectMapper();
 		mapper.findAndRegisterModules();
 		mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
-		logger.info("Response: {} ", obj.getBody());
 		if (textType == 2) {
 			send(mapper.writeValueAsString(obj.getBody()).getBytes(StandardCharsets.UTF_8), outBoundQueue);
 		} else if (textType == 1) {
@@ -526,7 +558,7 @@ public class Listener {
 		String registrationProcessorAbis = getJson(configServerFileStorageURL, registrationProcessorAbisJson,
 				localDevelopment);
 
-		logger.info("getAbisQueueDetails.....{}", registrationProcessorAbis);
+		logger.debug("getAbisQueueDetails.....{}", registrationProcessorAbis);
 		JSONObject regProcessorAbisJson;
 		MockAbisQueueDetails abisQueueDetails = new MockAbisQueueDetails();
 		Gson g = new Gson();
@@ -606,7 +638,12 @@ public class Listener {
 				if (session == null) {
 					connection.start();
 					this.session = this.connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+				} else if (connection != null) {
+					connection.start();
 				}
+			}
+			if (producerSession == null && connection != null) {
+				this.producerSession = this.connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
 			}
 		} catch (JMSException e) {
 			logger.error("Error occured in setup method"+e.getLocalizedMessage(), e);
@@ -641,7 +678,9 @@ public class Listener {
 								consumeLogic(message, outBoundAddress);
 							} catch (JMSException | InterruptedException e) {
 								logger.error("runAbisQueue", e);
-								Thread.currentThread().interrupt();
+								if (e instanceof InterruptedException) {
+									Thread.currentThread().interrupt();
+								}
 							}
 						}
 					};
@@ -691,6 +730,7 @@ public class Listener {
 			destination = session.createQueue(address);
 			consumer = session.createConsumer(destination);
 			consumer.setMessageListener(getListener(queueName, object));
+			consumers.add(consumer);
 		} catch (JMSException e) {
 			logger.error("consume", e);
 		}
@@ -737,27 +777,17 @@ public class Listener {
 	 * @return True if the message was sent successfully, false otherwise.
 	 */
 	public Boolean send(byte[] message, String address) {
-		boolean flag = false;
-		MessageProducer messageProducer = null;
 		try {
-			initialSetup();
-			destination = session.createQueue(address);
-			messageProducer = session.createProducer(destination);
-			BytesMessage byteMessage = session.createBytesMessage();
+			Session sendSession = sessionForSend();
+			MessageProducer messageProducer = producerFor(sendSession, address);
+			BytesMessage byteMessage = sendSession.createBytesMessage();
 			byteMessage.writeObject(message);
 			messageProducer.send(byteMessage);
-			flag = true;
+			return true;
 		} catch (Exception e) {
 			logger.error("send", e);
-		} finally {
-			if (!Objects.isNull(messageProducer))
-				try {
-					messageProducer.close();
-				} catch (JMSException e) {
-					logger.error("send", e);
-				}
+			return false;
 		}
-		return flag;
 	}
 
 	/**
@@ -773,26 +803,99 @@ public class Listener {
 	 * @return True if the message was sent successfully, false otherwise.
 	 */
 	public Boolean send(String message, String address) {
-		boolean flag = false;
-		MessageProducer messageProducer = null;
 		try {
-			initialSetup();
-			destination = session.createQueue(address);
-			messageProducer = session.createProducer(destination);
-			messageProducer.send(session.createTextMessage(message));
-
-			flag = true;
+			Session sendSession = sessionForSend();
+			MessageProducer messageProducer = producerFor(sendSession, address);
+			messageProducer.send(sendSession.createTextMessage(message));
+			return true;
 		} catch (Exception e) {
 			logger.error("send", e);
-		} finally {
-			if (!Objects.isNull(messageProducer))
-				try {
-					messageProducer.close();
-				} catch (JMSException e) {
-					logger.error("send", e);
-				}
+			return false;
 		}
-		return flag;
+	}
+
+	private Session fallbackSendSession() {
+		return producerSession != null ? producerSession : session;
+	}
+
+	/**
+	 * One JMS session per sending thread. Sessions are not thread-safe; sharing one
+	 * with {@code sendLock} serialized all {@code mock-abis-response-*} replies.
+	 */
+	private Session sessionForSend() throws JMSException, AbisException {
+		Session cached = threadSendSessions.get();
+		if (cached != null) {
+			return cached;
+		}
+		initialSetup();
+		if (connection != null) {
+			Session created = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
+			threadSendSessions.set(created);
+			ownedSendSessions.add(created);
+			return created;
+		}
+		return fallbackSendSession();
+	}
+
+	private MessageProducer producerFor(Session sendSession, String address) throws JMSException {
+		Map<String, MessageProducer> producers = threadProducers.get();
+		MessageProducer cached = producers.get(address);
+		if (cached != null) {
+			return cached;
+		}
+		Destination queue = sendSession.createQueue(address);
+		MessageProducer created = sendSession.createProducer(queue);
+		producers.put(address, created);
+		ownedProducers.add(created);
+		return created;
+	}
+
+	@PreDestroy
+	public void shutdown() {
+		running = false;
+		for (MessageConsumer consumer : consumers) {
+			try {
+				consumer.close();
+			} catch (JMSException e) {
+				logger.error("Error closing ABIS consumer", e);
+			}
+		}
+		consumers.clear();
+		if (proxycontroller != null) {
+			proxycontroller.shutdownAndAwait();
+		}
+		for (MessageProducer producer : ownedProducers) {
+			try {
+				producer.close();
+			} catch (JMSException e) {
+				logger.error("Error closing ABIS producer", e);
+			}
+		}
+		ownedProducers.clear();
+		for (Session owned : ownedSendSessions) {
+			closeQuietly(owned);
+		}
+		ownedSendSessions.clear();
+		closeQuietly(producerSession);
+		closeQuietly(session);
+		if (connection != null) {
+			try {
+				connection.close();
+			} catch (JMSException e) {
+				logger.error("Error closing ABIS connection", e);
+			}
+		}
+	}
+
+	private static void closeQuietly(Session toClose) {
+		if (toClose == null) {
+			return;
+		}
+		try {
+			toClose.close();
+		} catch (JMSException e) {
+			logger.error("Error closing ABIS session", e);
+		}
 	}
 
 

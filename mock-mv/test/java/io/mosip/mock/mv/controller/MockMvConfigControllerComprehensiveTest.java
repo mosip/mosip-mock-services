@@ -185,7 +185,7 @@ class MockMvConfigControllerComprehensiveTest {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             // Arrange
             Expectation expectation = new Expectation();
-            expectation.setRId("test-rid-123");
+            expectation.setRid("test-rid-123");
             expectation.setMockMvDecision("REJECTED");
             expectation.setDelayResponse(30);
             
@@ -214,7 +214,7 @@ class MockMvConfigControllerComprehensiveTest {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             // Arrange
             Expectation expectation = new Expectation();
-            expectation.setRId("test-rid-123");
+            expectation.setRid("test-rid-123");
             
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenThrow(new RuntimeException("JSON conversion error"));
@@ -238,7 +238,7 @@ class MockMvConfigControllerComprehensiveTest {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             // Arrange
             Expectation expectation = new Expectation();
-            expectation.setRId("test-rid-123");
+            expectation.setRid("test-rid-123");
             
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenReturn("{\"rId\":\"test-rid-123\"}");
@@ -439,7 +439,7 @@ class MockMvConfigControllerComprehensiveTest {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             // Arrange
             Expectation expectation = new Expectation();
-            expectation.setRId(null);
+            expectation.setRid(null);
             expectation.setMockMvDecision("APPROVED");
             
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))

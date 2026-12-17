@@ -309,7 +309,7 @@ class ListenerTest {
         verify(mockSession).createProducer(mockQueue);
         verify(mockSession).createTextMessage("testMessage");
         verify(mockProducer).send(mockTextMessage);
-        verify(mockProducer).close();
+        verify(mockProducer, never()).close();
     }
 
     /**
@@ -1441,7 +1441,7 @@ class ListenerTest {
         doThrow(new JMSException("Send failed")).when(mockProducer).send(mockTextMessage);
         boolean result = spyListener.send(testMessage, testAddress);
         assertFalse(result);
-        verify(mockProducer).close();
+        verify(mockProducer, never()).close();
     }
 
     /**
