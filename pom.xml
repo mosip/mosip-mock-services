@@ -23,7 +23,7 @@
 		MDS/SBI standalone device mock (ports 4501–4600). Spring Boot 4.1.1, Java 21, Jackson2 via
 		spring-boot-jackson2 — no kernel-bom. Depends on commons kernel-core, bio-utils
 		(kernel-biometrics-api / biometrics-util), and converters kernel-bio-converter at
-		1.4.1-SNAPSHOT. For lab / integration / certification only — not for production ABIS or MDS.
+		1.4.0-SNAPSHOT. For lab / integration / certification only — not for production ABIS or MDS.
 	</description>
 	<url>https://github.com/mosip/mosip-mock-services</url>
 
@@ -90,11 +90,11 @@
 		<stax2.api.version>4.2.2</stax2.api.version>
 
 		<!-- ── MOSIP (external — no kernel-bom) ─────────────────────────────── -->
-		<kernel.core.version>1.4.1-SNAPSHOT</kernel.core.version>
-		<kernel.biometrics.api.version>1.4.1-SNAPSHOT</kernel.biometrics.api.version>
-		<kernel.auth.adapter.version>1.4.1-SNAPSHOT</kernel.auth.adapter.version>
-		<mosip.biometrics.util.version>1.4.1-SNAPSHOT</mosip.biometrics.util.version>
-		<kernel.bioconverter.version>1.4.1-SNAPSHOT</kernel.bioconverter.version>
+		<kernel.core.version>1.4.0-SNAPSHOT</kernel.core.version>
+		<kernel.biometrics.api.version>1.4.0-SNAPSHOT</kernel.biometrics.api.version>
+		<kernel.auth.adapter.version>1.4.0-SNAPSHOT</kernel.auth.adapter.version>
+		<mosip.biometrics.util.version>1.4.0-SNAPSHOT</mosip.biometrics.util.version>
+		<kernel.bioconverter.version>1.4.0-SNAPSHOT</kernel.bioconverter.version>
 	</properties>
 
 	<dependencyManagement>
