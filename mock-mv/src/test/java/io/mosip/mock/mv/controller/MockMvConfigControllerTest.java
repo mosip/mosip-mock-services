@@ -135,7 +135,7 @@ class MockMvConfigControllerTest {
     void setExpectationMethod_SuccessfulExpectationSetting_ReturnsSuccessResponse() {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             Expectation expectation = new Expectation();
-            expectation.setRId("123");
+            expectation.setRid("123");
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenReturn("{\"rId\":\"123\"}");
             doNothing().when(mockMvDecisionService).setExpectation(any(Expectation.class));
@@ -159,7 +159,7 @@ class MockMvConfigControllerTest {
     void setExpectationMethod_JsonConversionThrowsException_ThrowsMVException() {
         try (MockedStatic<Listener> mockedStatic = mockStatic(Listener.class)) {
             Expectation expectation = new Expectation();
-            expectation.setRId("123");
+            expectation.setRid("123");
             mockedStatic.when(() -> Listener.javaObjectToJsonString(any(Expectation.class)))
                     .thenThrow(new RuntimeException("Test Exception"));
 
@@ -179,7 +179,7 @@ class MockMvConfigControllerTest {
     void getExpectationMethod_AllExpectations_ReturnsAllExpectations() {
         Map<String, Expectation> expectations = new HashMap<>();
         Expectation expectation = new Expectation();
-        expectation.setRId("123");
+        expectation.setRid("123");
         expectations.put("123", expectation);
         when(mockMvDecisionService.getExpectations()).thenReturn(expectations);
 
@@ -214,7 +214,7 @@ class MockMvConfigControllerTest {
     @Test
     void getExpectationMethod_ByRid_SuccessfulRetrieval_ReturnsExpectation() {
         Expectation expectation = new Expectation();
-        expectation.setRId("123");
+        expectation.setRid("123");
         when(mockMvDecisionService.getExpectation("123")).thenReturn(expectation);
 
         ResponseEntity<String> response = controller.getExpectation("123");
@@ -265,13 +265,27 @@ class MockMvConfigControllerTest {
      */
     @Test
     void deleteExpectationMethod_SuccessfulDeletion_ReturnsSuccessMessage() {
-        doNothing().when(mockMvDecisionService).deleteExpectation("123");
+        when(mockMvDecisionService.deleteExpectation("123")).thenReturn(true);
 
         ResponseEntity<String> response = controller.deleteExpectation("123");
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("Successfully deleted expectation 123", response.getBody());
         verify(mockMvDecisionService).deleteExpectation("123");
+    }
+
+    /**
+     * Tests the deleteExpectation method when the expectation id is not found.
+     * Verifies that the method returns HTTP 404.
+     */
+    @Test
+    void deleteExpectationMethod_WhenIdNotFound_ReturnsHttpNotFound() {
+        when(mockMvDecisionService.deleteExpectation("123")).thenReturn(false);
+
+        ResponseEntity<String> response = controller.deleteExpectation("123");
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals("Expectation not found: 123", response.getBody());
     }
 
     /**
@@ -282,7 +296,7 @@ class MockMvConfigControllerTest {
      */
     @Test
     void deleteExpectationMethod_ServiceThrowsException_ThrowsMVException() {
-        doThrow(new RuntimeException("Test Exception")).when(mockMvDecisionService).deleteExpectation("123");
+        when(mockMvDecisionService.deleteExpectation("123")).thenThrow(new RuntimeException("Test Exception"));
 
         MVException exception = assertThrows(MVException.class, () -> controller.deleteExpectation("123"));
 

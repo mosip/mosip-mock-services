@@ -13,6 +13,7 @@ import io.mosip.proxy.abis.exception.FailureReasonsConstants;
 import io.mosip.proxy.abis.exception.RequestException;
 import io.mosip.proxy.abis.listener.Listener;
 import io.mosip.proxy.abis.service.ProxyAbisInsertService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +29,7 @@ import org.springframework.validation.BindingResult;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
-import java.util.Timer;
+import java.util.concurrent.ScheduledExecutorService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -95,6 +96,22 @@ class ProxyAbisControllerTest {
         validIdentityRequest.setRequestId("test-request-id");
         validIdentityRequest.setRequesttime(LocalDateTime.now());
         validIdentityRequest.setReferenceId("test-reference-id");
+    }
+
+    @AfterEach
+    void tearDown() {
+        controller.shutdownAndAwait();
+    }
+
+    @SuppressWarnings("unchecked")
+    private ResponseEntity<Object> awaitQueuedResponse() {
+        ArgumentCaptor<ResponseEntity<Object>> captor = ArgumentCaptor.forClass(ResponseEntity.class);
+        try {
+            verify(listener, timeout(2000)).sendToQueue(captor.capture(), anyInt());
+        } catch (Exception e) {
+            throw new AssertionError("sendToQueue was not invoked", e);
+        }
+        return captor.getValue();
     }
 
     /**
@@ -215,10 +232,29 @@ class ProxyAbisControllerTest {
     void testSaveInsertRequestThroughListener_WhenValidRequest_ShouldReturnSuccessResponse() {
         when(abisInsertService.insertData(any(InsertRequestMO.class))).thenReturn(0);
 
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
 
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        verify(abisInsertService, timeout(2000)).insertData(any(InsertRequestMO.class));
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getBody() instanceof ResponseMO);
+    }
+
+    @Test
+    void saveInsertRequestThroughListner_returnsBeforeInsertWork() {
+        when(abisInsertService.insertData(any(InsertRequestMO.class))).thenAnswer(invocation -> {
+            Thread.sleep(400);
+            return 0;
+        });
+
+        long start = System.currentTimeMillis();
+        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        long elapsed = System.currentTimeMillis() - start;
+
+        assertEquals(HttpStatus.ACCEPTED, response.getStatusCode());
+        assertTrue(elapsed < 200, "JMS listener path must not wait for insert work, elapsed=" + elapsed);
+        verify(abisInsertService, timeout(2000)).insertData(any(InsertRequestMO.class));
     }
 
     /**
@@ -230,8 +266,11 @@ class ProxyAbisControllerTest {
     void testDeleteRequestThroughListener_WhenValidRequest_ShouldReturnSuccessResponse() {
         doNothing().when(abisInsertService).deleteData(anyString());
 
-        ResponseEntity<Object> response = controller.deleteRequestThroughListner(validRequest, 1);
+        ResponseEntity<Object> accepted = controller.deleteRequestThroughListner(validRequest, 1);
 
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        verify(abisInsertService, timeout(2000)).deleteData(anyString());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getBody() instanceof ResponseMO);
     }
@@ -251,8 +290,11 @@ class ProxyAbisControllerTest {
         when(abisInsertService.findDuplication(any(IdentityRequest.class)))
                 .thenReturn(identifyResponse);
 
-        ResponseEntity<Object> response = controller.identityRequestThroughListner(validIdentityRequest, 1);
+        ResponseEntity<Object> accepted = controller.identityRequestThroughListner(validIdentityRequest, 1);
 
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        verify(abisInsertService, timeout(2000)).findDuplication(any(IdentityRequest.class));
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getBody());
         assertTrue(response.getBody() instanceof IdentityResponse);
@@ -266,7 +308,9 @@ class ProxyAbisControllerTest {
     @Test
     void testSaveInsertRequestThroughListener_InvalidId_ReturnsFailureResponse() {
         validInsertRequest.setId("invalid.id");
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -276,6 +320,16 @@ class ProxyAbisControllerTest {
      * This test creates a response entity, triggers the asynchronous call, and then verifies
      * that the listener's sendToQueue method is invoked with the correct msgType.
      */
+    @Test
+    void configuredDelayMs_readsSystemProperty() {
+        System.setProperty("registration.processor.abis.response.delay.ms", "100");
+        try {
+            assertEquals(100L, controller.configuredDelayMs());
+        } finally {
+            System.clearProperty("registration.processor.abis.response.delay.ms");
+        }
+    }
+
     @Test
     void testExecuteAsync_SendsMessageToQueue_WithCorrectMsgType() throws Exception {
         ResponseEntity<Object> responseEntity = new ResponseEntity<>("test", HttpStatus.OK);
@@ -293,7 +347,9 @@ class ProxyAbisControllerTest {
     void testDeleteRequestThroughListener_ExceptionThrown_ReturnsFailureResponse() {
         doThrow(new RequestException("Delete failed"))
                 .when(abisInsertService).deleteData(anyString());
-        ResponseEntity<Object> response = controller.deleteRequestThroughListner(validRequest, 1);
+        ResponseEntity<Object> accepted = controller.deleteRequestThroughListner(validRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -307,7 +363,9 @@ class ProxyAbisControllerTest {
     void testIdentityRequestThroughListener_ServiceException_ReturnsFailureResponse() {
         when(abisInsertService.findDuplication(any(IdentityRequest.class)))
                 .thenThrow(new RuntimeException("Unexpected error"));
-        ResponseEntity<Object> response = controller.identityRequestThroughListner(validIdentityRequest, 1);
+        ResponseEntity<Object> accepted = controller.identityRequestThroughListner(validIdentityRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -346,7 +404,9 @@ class ProxyAbisControllerTest {
     @Test
     void testSaveInsertRequestThroughListener_MissingRequestId_ReturnsFailureResponse() {
         validInsertRequest.setRequestId(null);
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -358,7 +418,9 @@ class ProxyAbisControllerTest {
     @Test
     void testSaveInsertRequestThroughListener_MissingReferenceId_ReturnsFailureResponse() {
         validInsertRequest.setReferenceId(null);
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -395,7 +457,9 @@ class ProxyAbisControllerTest {
     @Test
     void testValidateRequest_InvalidVersion_ReturnsNotAcceptable() {
         validInsertRequest.setVersion("invalid");
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
@@ -406,14 +470,16 @@ class ProxyAbisControllerTest {
     @Test
     void testSaveInsertRequestThroughListener_MissingRequestTime_ReturnsNotAcceptable() {
         validInsertRequest.setRequesttime(null);
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(validInsertRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
     }
 
 
     /**
-     * Tests timer cleanup in controller.
+     * Tests scheduler initialization in controller.
      */
     @Test
     void testExecuteAsync_TimerInitializedAndNotNullAfterDelay() throws Exception {
@@ -422,10 +488,11 @@ class ProxyAbisControllerTest {
 
         Thread.sleep(1500);
 
-        Field timerField = ProxyAbisController.class.getDeclaredField("timer");
-        timerField.setAccessible(true);
-        Timer timer = (Timer) timerField.get(controller);
-        assertNotNull(timer);
+        Field schedulerField = ProxyAbisController.class.getDeclaredField("scheduler");
+        schedulerField.setAccessible(true);
+        ScheduledExecutorService scheduler = (ScheduledExecutorService) schedulerField.get(controller);
+        assertNotNull(scheduler);
+        controller.shutdownAndAwait();
     }
 
     /**
@@ -447,7 +514,9 @@ class ProxyAbisControllerTest {
     void testSaveInsertRequestThroughListener_WhenValidationFailsDueToMissingFields() {
         InsertRequestMO request = new InsertRequestMO();
         request.setId("mosip.abis.insert");
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(request, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(request, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.NOT_ACCEPTABLE, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
         FailureResponse failureResponse = (FailureResponse) response.getBody();
@@ -465,9 +534,9 @@ class ProxyAbisControllerTest {
         identifyResponse.setDelayResponse(5);
         when(abisInsertService.findDuplication(any(IdentityRequest.class)))
                 .thenReturn(identifyResponse);
-        ResponseEntity<Object> response = controller.identityRequestThroughListner(validIdentityRequest, 1);
-        assertEquals(HttpStatus.OK, response.getStatusCode());
-        assertTrue(response.getBody() instanceof IdentityResponse);
+        ResponseEntity<Object> accepted = controller.identityRequestThroughListner(validIdentityRequest, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        verify(abisInsertService, timeout(2000)).findDuplication(any(IdentityRequest.class));
     }
 
     /**
@@ -497,10 +566,12 @@ class ProxyAbisControllerTest {
     @Test
     void testProcessDeleteRequest_WithDelay_ReturnsOkStatusAndResponseMO() {
         doNothing().when(abisInsertService).deleteData(anyString());
-        ResponseEntity<Object> response = controller.deleteRequestThroughListner(validRequest, 2);
+        ResponseEntity<Object> accepted = controller.deleteRequestThroughListner(validRequest, 2);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        verify(abisInsertService, timeout(2000)).deleteData(validRequest.getReferenceId());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getBody() instanceof ResponseMO);
-        verify(abisInsertService).deleteData(validRequest.getReferenceId());
     }
 
     /**
@@ -597,7 +668,9 @@ class ProxyAbisControllerTest {
         when(mockException.getReasonConstant()).thenReturn(null);
         when(mockException.getDelayResponse()).thenReturn(0);
         when(abisInsertService.insertData(any(InsertRequestMO.class))).thenThrow(mockException);
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(request, 1);
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(request, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
         FailureResponse failureResponse = (FailureResponse) response.getBody();
@@ -624,8 +697,10 @@ class ProxyAbisControllerTest {
         when(mockException.getReasonConstant()).thenReturn(customReason);
         when(mockException.getDelayResponse()).thenReturn(0); // Add delay response
         when(abisInsertService.insertData(any(InsertRequestMO.class))).thenThrow(mockException);
-        ResponseEntity<Object> response = controller.saveInsertRequestThroughListner(request, 1);
-        assertEquals(HttpStatus.OK, response.getStatusCode()); // Changed to OK to match implementation
+        ResponseEntity<Object> accepted = controller.saveInsertRequestThroughListner(request, 1);
+        assertEquals(HttpStatus.ACCEPTED, accepted.getStatusCode());
+        ResponseEntity<Object> response = awaitQueuedResponse();
+        assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getBody() instanceof FailureResponse);
         FailureResponse failureResponse = (FailureResponse) response.getBody();
         assertEquals(customReason, failureResponse.getFailureReason());
