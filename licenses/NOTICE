@@ -3,7 +3,7 @@ COPYRIGHT NOTICES — mosip-mock-services
 ================================================================================
 
 mosip-mock-services is MPL 2.0 (see ../LICENSE). Spring Boot 4.1.1 / Java 21.
-Versions match the reactor pom.xml (mosip-mock-services 1.5.0-SNAPSHOT) and
+Versions match the reactor pom.xml (mosip-mock-services) and
 Spring Boot 4.1.1 / Spring Cloud 2025.1.3 (resolved 2026-09-24; 326 unique
 GAVs). License texts in this directory.
 Dual-licensed components: MOSIP elects the option marked below (never EPL,

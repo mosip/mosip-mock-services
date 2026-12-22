@@ -22,8 +22,6 @@ on:
       - MOSIP*
 
 jobs:
-  # Services: kattu requires service-git.properties. Build each module on its own
-  # so the reactor walk does not apply that filename to library modules.
   build-maven-mock-abis:
     uses: mosip/kattu/.github/workflows/maven-build.yml@master-java21
     with:
