@@ -51,6 +51,7 @@ jobs:
     with:
       SERVICE_LOCATION: ./mock-sdk
       BUILD_ARTIFACT: mock-sdk
+      MAVEN_NON_EXEC_ARTIFACTS: mock-sdk
     secrets:
       OSSRH_USER: ${{ secrets.OSSRH_USER1 }}
       OSSRH_SECRET: ${{ secrets.OSSRH_SECRET1 }}
@@ -63,6 +64,7 @@ jobs:
     with:
       SERVICE_LOCATION: ./MockMDS
       BUILD_ARTIFACT: mockmds
+      MAVEN_NON_EXEC_ARTIFACTS: mock-mds
     secrets:
       OSSRH_USER: ${{ secrets.OSSRH_USER }}
       OSSRH_SECRET: ${{ secrets.OSSRH_SECRET }}
